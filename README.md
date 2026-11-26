@@ -1,12 +1,23 @@
+[![deps.dev](https://img.shields.io/badge/deps.dev-insights-4c8dbc)](https://deps.dev/go/github.com%2Fgoloop%2Fsegment) [![Go Reference](https://img.shields.io/badge/godoc-reference-blue)](https://pkg.go.dev/github.com/goloop/segment) [![License](https://img.shields.io/badge/license-MIT-brightgreen)](https://github.com/goloop/segment/blob/v0/LICENSE) [![Stay with Ukraine](https://img.shields.io/static/v1?label=Stay%20with&message=Ukraine%20♥&color=ffD700&labelColor=0057B8&style=flat)](https://u24.gov.ua/)
+
 # segment
 
 Image segmentation contracts and binary raster operations for Go. The module
 uses the standard library only. It contains no model, runtime, geography or UI.
-The API is under development and has no published release.
 
 An `Engine` encodes an image into an immutable `EncodedImage`. A `Prompt` uses
 foreground/background points and an optional box in zero-origin image pixels.
 Model adapters implement these interfaces in separate modules.
+
+## Installation
+
+Requires Go 1.24 or later.
+
+```sh
+go get github.com/goloop/segment
+```
+
+## Extract a contour
 
 ```go
 seed := image.Pt(20, 30)
