@@ -50,6 +50,20 @@ accelerator for contour extraction.
 returns an empty mask for invalid dimensions or vertices outside the raster.
 Raster operations reject dimensions above 16384 per side or 16777216 pixels.
 
+### Rasterization cost
+
+For a ring with `n` edges spanning `h` rows, building the edge table takes
+`O(n + h)` time. Visiting active edges takes time proportional to the number
+of crossings. Each row with `k` crossings also needs up to `O(k log(k+1))`
+time to sort them, plus one write per pixel in the spans between pairs.
+Two rectangles of equal height have the same number of crossings, but the
+wider one takes more writes.
+
+`Rasterize` allocates two full-size rasters and merges each polygon over
+its outer bounding box. Overlapping boxes can visit the same pixels several
+times. To measure the effects of width and a jagged outline separately, run
+`go test -run '^$' -bench 'FillRingWidth|RasterizeJagged' -benchmem`.
+
 Run `GOWORK=off CGO_ENABLED=0 go test ./...`. No native dependencies are needed.
 
 MIT - see [LICENSE](LICENSE).

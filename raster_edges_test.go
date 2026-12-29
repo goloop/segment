@@ -6,6 +6,7 @@ import (
 	"math"
 	"math/rand"
 	"sort"
+	"strconv"
 	"testing"
 )
 
@@ -31,6 +32,22 @@ func BenchmarkRasterizeJagged4096(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
 		Rasterize(region, 2, 4096)
+	}
+}
+
+// Every rectangle has 512 crossings. Only the number of pixel writes varies.
+func BenchmarkFillRingWidth(b *testing.B) {
+	const w, h = 8192, 256
+	dst := make([]byte, w*h)
+	for _, width := range []int{2, 64, 1024, w} {
+		ring := []image.Point{{0, 0}, {width, 0}, {width, h}, {0, h}}
+		b.Run(strconv.Itoa(width), func(b *testing.B) {
+			b.ReportAllocs()
+			b.SetBytes(int64(width * h))
+			for b.Loop() {
+				fillRing(dst, w, h, ring, 1)
+			}
+		})
 	}
 }
 

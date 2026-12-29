@@ -8,6 +8,8 @@ import (
 
 // Rasterize samples polygon interiors at pixel centres. Cell-edge rings from
 // Trace with zero simplification reconstruct exactly the source raster.
+// It allocates two w-by-h rasters, fills each ring and merges each polygon
+// over the bounding box of its outer ring.
 func Rasterize(region Region, w, h int) Mask {
 	if !validSize(w, h) {
 		return Mask{}
@@ -51,10 +53,10 @@ func Rasterize(region Region, w, h int) Mask {
 	return out
 }
 
-// fillRing sets the pixels inside a ring. Each row is crossed only by the
-// edges that span it: edges are filed under their first row and dropped
-// after their last, so the work follows the number of crossings and not the
-// number of vertices times the number of rows.
+// fillRing sets the pixels inside a ring. Building the edge table takes
+// O(n + rows) for n edges and the rows spanned by the ring. On a row with
+// k crossings the active edges yield k coordinates. Sorting them costs
+// O(k log(k+1)), and filling the spans costs one write per covered pixel.
 func fillRing(out []byte, w, h int, ring []image.Point, value byte) {
 	n := len(ring)
 	if n < 3 {
