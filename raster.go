@@ -22,15 +22,29 @@ func Rasterize(region Region, w, h int) Mask {
 		}
 	}
 	out := Mask{Width: w, Height: h, Pixels: make([]byte, w*h)}
+	// One scratch raster serves every polygon. Only the rows and columns the
+	// outer ring spans can be set, so only they are merged and cleared.
+	tmp := make([]byte, w*h)
 	for _, p := range region.Polygons {
-		tmp := make([]byte, w*h)
+		if len(p.Outer) < 3 {
+			continue
+		}
+		box := image.Rectangle{Min: image.Pt(w, h)}
+		for _, point := range p.Outer {
+			box.Min.X, box.Min.Y = min(box.Min.X, point.X), min(box.Min.Y, point.Y)
+			box.Max.X, box.Max.Y = max(box.Max.X, point.X), max(box.Max.Y, point.Y)
+		}
 		fillRing(tmp, w, h, p.Outer, 1)
 		for _, hole := range p.Holes {
 			fillRing(tmp, w, h, hole, 0)
 		}
-		for i, v := range tmp {
-			if v != 0 {
-				out.Pixels[i] = 1
+		for y := box.Min.Y; y < box.Max.Y; y++ {
+			row := tmp[y*w+box.Min.X : y*w+box.Max.X]
+			for i, v := range row {
+				if v != 0 {
+					out.Pixels[y*w+box.Min.X+i] = 1
+					row[i] = 0
+				}
 			}
 		}
 	}

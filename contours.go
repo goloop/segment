@@ -65,12 +65,20 @@ func Trace(mask Mask, seed *image.Point, epsilon float64) (Region, error) {
 	if count == 0 {
 		return Region{}, ErrNoRegion
 	}
+	// A grid vertex starts at most two boundary edges, so the outgoing edges
+	// fit a fixed pair (index plus one, zero for none) with no slice per vertex.
 	edges := []edge{}
-	adj := map[int][]int{}
+	adj := map[int][2]int32{}
 	stride := w + 1
 	add := func(x1, y1, x2, y2, d int) {
 		e := edge{y1*stride + x1, y2*stride + x2, d}
-		adj[e.from] = append(adj[e.from], len(edges))
+		pair := adj[e.from]
+		if pair[0] == 0 {
+			pair[0] = int32(len(edges) + 1)
+		} else {
+			pair[1] = int32(len(edges) + 1)
+		}
+		adj[e.from] = pair
 		edges = append(edges, e)
 	}
 	for y := 0; y < h; y++ {
@@ -94,6 +102,7 @@ func Trace(mask Mask, seed *image.Point, epsilon float64) (Region, error) {
 	}
 	used := make([]bool, len(edges))
 	rings := [][]image.Point{}
+	owners := []int{}
 	for first := range edges {
 		if used[first] {
 			continue
@@ -111,8 +120,9 @@ func Trace(mask Mask, seed *image.Point, epsilon float64) (Region, error) {
 				break
 			}
 			next, priority := -1, 5
-			for _, candidate := range adj[e.to] {
-				if used[candidate] {
+			for _, slot := range adj[e.to] {
+				candidate := int(slot) - 1
+				if candidate < 0 || used[candidate] {
 					continue
 				}
 				turn := (edges[candidate].dir - e.dir + 4) % 4
@@ -127,29 +137,59 @@ func Trace(mask Mask, seed *image.Point, epsilon float64) (Region, error) {
 			current = next
 		}
 		rings = append(rings, collinear(ring))
+		owners = append(owners, owner(edges[first], stride, w))
 	}
 	out := Region{Pixels: count}
-	holes := [][]image.Point{}
-	for _, ring := range rings {
+	holes, holeOwners, outerOwners := [][]image.Point{}, []int{}, []int{}
+	for i, ring := range rings {
 		if area(ring) > 0 {
 			out.Polygons = append(out.Polygons, Polygon{Outer: ring, Holes: [][]image.Point{}})
+			outerOwners = append(outerOwners, owners[i])
 		} else {
 			holes = append(holes, ring)
+			holeOwners = append(holeOwners, owners[i])
 		}
 	}
-	for _, hole := range holes {
-		best := -1
-		size := math.Inf(1)
-		for i, p := range out.Polygons {
-			a := area(p.Outer)
-			if a < size && contains(p.Outer, hole[0]) {
-				best, size = i, a
+	if len(holes) > 0 {
+		// The walk keeps to one pixel at a corner shared by two diagonal
+		// pixels, so every ring bounds a single 4-connected body and each
+		// body has exactly one outer ring. Labelling the bodies therefore
+		// assigns each hole in linear time, with no geometric search.
+		labels := make([]int32, w*h)
+		queue := []int{}
+		for i, start := range outerOwners {
+			label := int32(i + 1)
+			labels[start] = label
+			queue = append(queue[:0], start)
+			for len(queue) > 0 {
+				v := queue[len(queue)-1]
+				queue = queue[:len(queue)-1]
+				x := v % w
+				if x > 0 && selected[v-1] != 0 && labels[v-1] == 0 {
+					labels[v-1] = label
+					queue = append(queue, v-1)
+				}
+				if x < w-1 && selected[v+1] != 0 && labels[v+1] == 0 {
+					labels[v+1] = label
+					queue = append(queue, v+1)
+				}
+				if v >= w && selected[v-w] != 0 && labels[v-w] == 0 {
+					labels[v-w] = label
+					queue = append(queue, v-w)
+				}
+				if v+w < len(selected) && selected[v+w] != 0 && labels[v+w] == 0 {
+					labels[v+w] = label
+					queue = append(queue, v+w)
+				}
 			}
 		}
-		if best < 0 {
-			return Region{}, fmt.Errorf("segment: hole without outer ring")
+		for i, hole := range holes {
+			best := int(labels[holeOwners[i]]) - 1
+			if best < 0 {
+				return Region{}, fmt.Errorf("segment: hole without outer ring")
+			}
+			out.Polygons[best].Holes = append(out.Polygons[best].Holes, hole)
 		}
-		out.Polygons[best].Holes = append(out.Polygons[best].Holes, hole)
 	}
 	exact := out
 	exact.Polygons = append([]Polygon(nil), out.Polygons...)
@@ -196,6 +236,21 @@ func Trace(mask Mask, seed *image.Point, epsilon float64) (Region, error) {
 		}
 	}
 	return out, nil
+}
+
+// owner returns the index of the foreground pixel that a boundary edge
+// belongs to.
+func owner(e edge, stride, w int) int {
+	x, y := e.from%stride, e.from/stride
+	switch e.dir {
+	case 1:
+		x--
+	case 2:
+		x, y = x-1, y-1
+	case 3:
+		y--
+	}
+	return y*w + x
 }
 func collinear(p []image.Point) []image.Point {
 	out := make([]image.Point, 0, len(p))

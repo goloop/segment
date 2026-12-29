@@ -132,3 +132,123 @@ func TestSimplificationCannotLoseCoverage(t *testing.T) {
 		}
 	}
 }
+
+// tiles fills the raster with separate 3x3 rings, each with a one-pixel hole.
+func tiles(n int) Mask {
+	m := Mask{Width: n, Height: n, Pixels: make([]byte, n*n)}
+	for y := 0; y+3 < n; y += 4 {
+		for x := 0; x+3 < n; x += 4 {
+			for dy := 0; dy < 3; dy++ {
+				for dx := 0; dx < 3; dx++ {
+					if dx != 1 || dy != 1 {
+						m.Pixels[(y+dy)*n+x+dx] = 1
+					}
+				}
+			}
+		}
+	}
+	return m
+}
+
+// Every hole must land in the polygon whose outer ring encloses it, also when
+// rings touch at a corner and when polygons are nested inside holes.
+func TestHoleOwnership(t *testing.T) {
+	rng := rand.New(rand.NewSource(4242))
+	masks := []Mask{tiles(64)}
+	for n := 0; n < 3000; n++ {
+		w, h := 3+rng.Intn(14), 3+rng.Intn(14)
+		m := Mask{Width: w, Height: h, Pixels: make([]byte, w*h)}
+		density := 1 + rng.Intn(5)
+		for i := range m.Pixels {
+			if rng.Intn(6) < density {
+				m.Pixels[i] = 1
+			}
+		}
+		masks = append(masks, m)
+	}
+	for n, m := range masks {
+		r, err := Trace(m, nil, 0)
+		if err == ErrNoRegion {
+			continue
+		}
+		if err != nil {
+			t.Fatalf("case %d: %v", n, err)
+		}
+		for _, p := range r.Polygons {
+			// A polygon alone must reproduce exactly its own body: the
+			// outer ring minus its holes covers only source foreground.
+			own := Rasterize(Region{Polygons: []Polygon{p}}, m.Width, m.Height)
+			for i, v := range own.Pixels {
+				if v != 0 && m.Pixels[i] == 0 {
+					t.Fatalf("case %d: polygon covers background pixel %d", n, i)
+				}
+			}
+			for _, hole := range p.Holes {
+				for _, point := range hole {
+					if !contains(p.Outer, point) {
+						t.Fatalf("case %d: hole vertex %v outside its outer ring", n, point)
+					}
+				}
+			}
+		}
+		back := Rasterize(r, m.Width, m.Height)
+		for i, v := range m.Pixels {
+			if back.Pixels[i] != v {
+				t.Fatalf("case %d: raster mismatch at %d", n, i)
+			}
+		}
+	}
+	r, err := Trace(tiles(64), nil, 0)
+	if err != nil || len(r.Polygons) != 256 {
+		t.Fatalf("tiles: %d polygons, %v", len(r.Polygons), err)
+	}
+	for i, p := range r.Polygons {
+		if len(p.Holes) != 1 {
+			t.Fatalf("tile %d has %d holes", i, len(p.Holes))
+		}
+	}
+}
+
+// Polygons are merged one by one, so an earlier polygon must survive a later
+// one, a hole may reach beyond its outer ring, and polygons may overlap.
+func TestRasterizeManyPolygons(t *testing.T) {
+	square := func(x, y, size int) []image.Point {
+		return []image.Point{{x, y}, {x + size, y}, {x + size, y + size}, {x, y + size}}
+	}
+	region := Region{Polygons: []Polygon{
+		{Outer: square(0, 0, 2)},
+		{Outer: square(4, 4, 4), Holes: [][]image.Point{square(6, 6, 6)}},
+		{Outer: square(1, 1, 2)},
+		{Outer: []image.Point{{9, 0}, {10, 0}}},
+	}}
+	got := Rasterize(region, 12, 12)
+	for y := 0; y < 12; y++ {
+		for x := 0; x < 12; x++ {
+			want := x < 2 && y < 2 || x >= 1 && x < 3 && y >= 1 && y < 3 ||
+				x >= 4 && x < 8 && y >= 4 && y < 8 && !(x >= 6 && y >= 6)
+			if (got.Pixels[y*12+x] != 0) != want {
+				t.Fatalf("pixel %d,%d = %d, want %v", x, y, got.Pixels[y*12+x], want)
+			}
+		}
+	}
+}
+
+func BenchmarkTraceTiles512(b *testing.B) {
+	m := tiles(512)
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		if _, err := Trace(m, nil, 0); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkTraceTilesSimplified256(b *testing.B) {
+	m := tiles(256)
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		if _, err := Trace(m, nil, 1); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
