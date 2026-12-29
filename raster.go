@@ -50,8 +50,14 @@ func Rasterize(region Region, w, h int) Mask {
 	}
 	return out
 }
+
+// fillRing sets the pixels inside a ring. Each row is crossed only by the
+// edges that span it: edges are filed under their first row and dropped
+// after their last, so the work follows the number of crossings and not the
+// number of vertices times the number of rows.
 func fillRing(out []byte, w, h int, ring []image.Point, value byte) {
-	if len(ring) < 3 {
+	n := len(ring)
+	if n < 3 {
 		return
 	}
 	lo, hi := h, 0
@@ -59,15 +65,45 @@ func fillRing(out []byte, w, h int, ring []image.Point, value byte) {
 		lo = min(lo, p.Y)
 		hi = max(hi, p.Y)
 	}
-	xs := make([]float64, 0, len(ring))
-	for y := max(0, lo); y < min(h, hi); y++ {
+	top, bottom := max(0, lo), min(h, hi)
+	if top >= bottom {
+		return
+	}
+	// An edge crosses the centres of the rows from the smaller of its two
+	// ordinates up to, not including, the larger. head and next chain the
+	// edges that start in the same row.
+	head := make([]int32, bottom-top)
+	for i := range head {
+		head[i] = -1
+	}
+	next := make([]int32, n)
+	for i, a := range ring {
+		b := ring[(i+1)%n]
+		first, last := min(a.Y, b.Y), max(a.Y, b.Y)
+		if first == last || last <= top || first >= bottom {
+			continue
+		}
+		first = max(first, top)
+		next[i], head[first-top] = head[first-top], int32(i)
+	}
+	var active []int32
+	xs := make([]float64, 0, 16)
+	for y := top; y < bottom; y++ {
+		kept := active[:0]
+		for _, i := range active {
+			if max(ring[i].Y, ring[(int(i)+1)%n].Y) > y {
+				kept = append(kept, i)
+			}
+		}
+		active = kept
+		for i := head[y-top]; i >= 0; i = next[i] {
+			active = append(active, i)
+		}
 		xs = xs[:0]
 		yy := float64(y) + .5
-		for i, a := range ring {
-			b := ring[(i+1)%len(ring)]
-			if (float64(a.Y) > yy) != (float64(b.Y) > yy) {
-				xs = append(xs, float64(a.X)+(yy-float64(a.Y))*float64(b.X-a.X)/float64(b.Y-a.Y))
-			}
+		for _, i := range active {
+			a, b := ring[i], ring[(int(i)+1)%n]
+			xs = append(xs, float64(a.X)+(yy-float64(a.Y))*float64(b.X-a.X)/float64(b.Y-a.Y))
 		}
 		sort.Float64s(xs)
 		for i := 0; i+1 < len(xs); i += 2 {
